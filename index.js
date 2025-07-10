@@ -1,415 +1,416 @@
-
-
-/**
- *          RAJENDRA VERMA : UTL 1927 :    6-6-2025
-            last Modification: Date : 7-7-2025
-
- */
-
-const express = require('express');
-const { Worker } = require('worker_threads');
-const os = require('os');
-const SignPdf = require('node-signpdf').default;
+#!/usr/bin/env node
 const forge = require('node-forge');
-const fetch = require('node-fetch');
-const multer = require('multer');
-const path = require('path');
-const https = require('https');
 const fs = require('fs').promises;
-const fsp = require('fs');
-const cors = require('cors');
-const logger = require('./logger');
-const say = require('say'); // Text-to-Speech
-const {
-  PDFDocument,
-  rgb,
-  StandardFonts,
-  PDFName,
-  PDFNumber,
-  PDFHexString,
-  PDFString,
-  PDFArray,
-} = require('pdf-lib');
+const path = require('path');
+const { pki } = forge;
+const { spawn } = require('child_process');
+const os = require('os');
+(async function createDscSetupFolder() {
+  const folderPath = 'C:\\TempDsc';
+  const signerPath = path.join(folderPath, 'signer.ps1');
+  const setupPath = path.join(folderPath, 's-signer.ps1');
 
-const app = express();
-const TEMP_DSC_PATH = path.resolve('C:\\tempDsc');
-const UNSIGNED_PDF_PATH = path.join(TEMP_DSC_PATH, 'unsignedDoc.pdf');
-const SIGNED_PDF_PATH = path.join(TEMP_DSC_PATH, 'DigitalSignatureDocument.pdf');
-const CERT_PATH = path.join(TEMP_DSC_PATH, 'certMan1.p12');
-const CHECKMARK_PATH = path.resolve(__dirname, 'checkmark.png');
-const POWERSHELL_SCRIPT = path.join('C:\\tempDsc', 'signer.ps1');
-const WORKER_SCRIPT_PATH = path.resolve(__dirname, 'signingWorker.js');
+  const signerContent = `param (
+    [string]$DataToSign
+)
 
-app.use(cors({ origin: '*' }));
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+$ErrorActionPreference = "Stop"
+$ProgressPreference = 'SilentlyContinue'
 
-const httpsAgent = new https.Agent({ rejectUnauthorized: false });
-const formatTime = (d) =>
-  `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${String(d.getMilliseconds()).padStart(3, '0')}`;
+try {
+    $bytesToSign = [System.Text.Encoding]::UTF8.GetBytes($DataToSign)
+    $hashAlgorithm = "SHA256"
 
-const storage = multer.diskStorage({
-  destination: async (req, file, cb) => {
-    try {
-      await fs.mkdir(TEMP_DSC_PATH, { recursive: true });
-      cb(null, TEMP_DSC_PATH);
-    } catch (err) {
-      logger.error(`[Multer] Failed to create tempDsc folder: ${err.message}`, err.stack);
-      cb(new Error(`Failed to create tempDsc folder: ${err.message}`));
+    $cert = Get-ChildItem -Path Cert:\\CurrentUser\\My | Where-Object {
+        $_.HasPrivateKey -and $_.PrivateKey.CspKeyContainerInfo.Removable
+    } | Select-Object -First 1
+
+    if (-not $cert) {
+        throw "No suitable USB certificate found."
     }
-  },
-  filename: (req, file, cb) => cb(null, 'Registration.pdf'),
-});
 
-const upload = multer({
-  storage,
-  fileFilter: (req, file, cb) => {
-    if (path.extname(file.originalname).toLowerCase() === '.pdf') {
-      cb(null, true);
-    } else {
-      logger.error('[Multer] Invalid file type: Only PDF files are allowed');
-      cb(new Error('Only PDF files are allowed'));
+    $csp = $cert.PrivateKey
+    $signedBytes = $csp.SignData($bytesToSign, $hashAlgorithm)
+    $base64Signature = [Convert]::ToBase64String($signedBytes)
+
+    $certInfo = @{
+        signedData = $base64Signature
+        cnName     = ($cert.Subject -split 'CN=')[1] -split ',' | Select-Object -First 1
+        issuer     = $cert.Issuer
+        serial     = $cert.SerialNumber
+        thumbprint = $cert.Thumbprint
+        validFrom  = $cert.NotBefore.ToString("o") # ISO 8601 format
+        validTo    = $cert.NotAfter.ToString("o")  # ISO 8601 format
     }
-  },
-});
 
-let payloadResult;
+    $certInfo | ConvertTo-Json -Depth 3
+} catch {
+    Write-Error $_.Exception.Message
+    exit 1
+}`;
 
-async function signPdfWithUsbToken({ inputPdfPath, outputPdfPath, dataToSign = 'USB_DSC' }) {
-  try {
-    await runWorker('signPdfWithUsbToken', { inputPdfPath, outputPdfPath, dataToSign });
-  } catch (err) {
-    logger.error(`[signPdfWithUsbToken] Failed: ${err.message}`, err.stack);
-    throw new Error(`USB DSC signing failed: ${err.message}`);
-  }
-}
+  const setupContent = `param (
+    [string]$DataToSign
+)
 
-async function signPdfWithCert() {
-  try {
-    await runWorker('signPdfWithCert', { inputPdfPath: SIGNED_PDF_PATH, outputPdfPath: SIGNED_PDF_PATH, certPath: CERT_PATH });
-  } catch (err) {
-    logger.error(`[signPdfWithCert] Failed: ${err.message}`, err.stack);
-    throw new Error(`Certificate signing failed: ${err.message}`);
-  }
-}
-const tempDscCleanup = async () => {
-  try {
-    await fs.rm(TEMP_DSC_PATH, { recursive: true, force: true });
-    console.log('Temporary DSC files cleaned up successfully.');
-  } catch (err) {
-    console.error('Error cleaning up temporary DSC files:', err.message);
-  }
-};
-function runWorker(task, data) {
-  return new Promise((resolve, reject) => {
-    try {
-      const worker = new Worker(WORKER_SCRIPT_PATH, {
-        workerData: {
-          task,
-          ...data,
-          TEMP_DSC_PATH,
-          CHECKMARK_PATH,
-          POWERSHELL_SCRIPT,
-        },
-      });
+$ErrorActionPreference = "Stop"
+$ProgressPreference = 'SilentlyContinue'
 
-      worker.on('message', (message) => {
-        if (message.status === 'success') {
-          resolve();
-        } else {
-          logger.error(`[Worker:${task}] Error: ${message.message}`);
-          reject(new Error(message.message));
+function Parse-DistinguishedName {
+    param([string]$dn)
+    $components = @{}
+    $parts = $dn -split ',' | ForEach-Object { $_.Trim() }
+    foreach ($part in $parts) {
+        $kv = $part -split '='
+        if ($kv.Length -eq 2) {
+            $components[$kv[0].Trim()] = $kv[1].Trim()
         }
-      });
-
-      worker.on('error', (err) => {
-        logger.error(`[Worker:${task}] Error: ${err.message}`, err.stack);
-        reject(err);
-      });
-
-      worker.on('exit', (code) => {
-        if (code !== 0) {
-          const errMsg = `[Worker:${task}] Stopped with exit code ${code}`;
-          logger.error(errMsg);
-          reject(new Error(errMsg));
-        }
-      });
-    } catch (err) {
-      logger.error(`[Worker:${task}] Failed to create: ${err.message}`, err.stack);
-      reject(new Error(`Failed to create worker: ${err.message}`));
     }
-  });
+    return $components
 }
 
-app.post('/middleware/usbDscGenerateDocument', async (req, res) => {
-  /**
-   * 
-   *    @Description : This endpoint generates a PDF document using the USB DSC.
- *      @Method : POST    
- *      @Call : generatePdf API to create the PDF document. 
- *              Ensure that the requestData contains all necessary fields required by the API.
- *              The API should return a response containing documentId and esignId.
- *      @Response : The response should include the generated PDF document ID and other dscID.
- *              If the response indicates an error or missing fields, handle it gracefully and return an appropriate error message.
- *      @Error Handling : If the API call fails or returns an error, log the error and return a 500 status with an appropriate message.
- * *    @File Handling : If the API call is successful, save the PDF document to a temporary location.
- * 
- *      @Body : requestData should contain the necessary fields for generating the document.
- *           Ensure that the request body is structured correctly before proceeding.
- * 
- */
-  const requestData = req.body;
-  const token = req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].split(' ')[1] : null;
-  // token validations
+try {
+    # Determine output directory based on platform
+    $outputDir = if ($PSVersionTable.Platform -eq 'Unix') { "/tmp/tempDsc/certs" } else { "C:\\tempDsc\\certs" }
+    
+    # Create output directory if it doesn't exist
+    if (-not (Test-Path $outputDir)) {
+        Write-Output "Creating directory: $outputDir"
+        New-Item -Path $outputDir -ItemType Directory -Force | Out-Null
+    }
 
-  if (!token) {
-    logger.error('[usbDscGenerateDocument] Session expired: tokenId is required');
-    return res.status(400).json({
-      status: false,
-      message: 'Session expired! Please provide a valid token.',
-      error: 'tokenId is required',
-    });
-  }
+    # Get certificate
+    $cert = Get-ChildItem -Path Cert:\\CurrentUser\\My | Where-Object {
+        $_.HasPrivateKey -and $_.PrivateKey.CspKeyContainerInfo.Removable
+    } | Select-Object -First 1
+
+    if (-not $cert) {
+        throw "No suitable USB certificate found."
+    }
+
+    # Parse issuer components
+    $issuerComponents = Parse-DistinguishedName -dn $cert.Issuer
+
+    # Build certificate info
+    $certInfo = @{
+        serial          = $cert.SerialNumber
+        subject         = $cert.Subject
+        cnName          = ($cert.Subject -split 'CN=')[1] -split ',' | Select-Object -First 1
+        issuer          = $cert.Issuer
+        issuerComponents = $issuerComponents
+        validFrom       = $cert.NotBefore.ToString("o")
+        thumbprint      = $cert.Thumbprint
+        validTo         = $cert.NotAfter.ToString("o")
+    }
+
+    # Handle signing if DataToSign is provided
+    if ($DataToSign) {
+        $bytesToSign = [System.Text.Encoding]::UTF8.GetBytes($DataToSign)
+        $hashAlgorithm = "SHA256"
+        $csp = $cert.PrivateKey
+        $signedBytes = $csp.SignData($bytesToSign, $hashAlgorithm)
+        $certInfo.signedData = [Convert]::ToBase64String($signedBytes)
+    }
+
+    # Write to data.json
+    $outputFile = Join-Path $outputDir "data.json"
+    Write-Output "Writing certificate info to $outputFile"
+    $jsonString = $certInfo | ConvertTo-Json -Depth 5
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    $stream = [System.IO.StreamWriter]::new($outputFile, $false, $utf8NoBom)
+    $stream.Write($jsonString)
+    $stream.Close()
+
+    # Output JSON to console
+    Write-Output $jsonString
+} catch {
+    Write-Error "Error: $($_.Exception.Message)"
+    exit 1
+}`;
 
   try {
-    logger.error('[usbDscGenerateDocument] Received requestData:', JSON.stringify(requestData));
-    /**
-     * @Call : generatePdf API to create the PDF document.
-        https://apmis.uneecopscloud.com/rnidsc/dsc/generatePdf : Post request to generate PDF  
-     */
-
-    if (!requestData || Object.keys(requestData).length === 0) {
-      logger.error('[usbDscGenerateDocument] Invalid requestData: Request body is empty or missing');
-      return res.status(400).json({
-        status: false,
-        message: 'Invalid request data. Please provide the necessary fields.',
-        error: 'Request body is empty or missing',
-      });
+    await fs.mkdir(folderPath, { recursive: true });
+    console.log(` Folder ensured: ${folderPath}`);
+    
+    try {
+      await fs.access(signerPath);
+      console.log(' signer.ps1 already exists — skipped to avoid overwrite');
+    } catch {
+      await fs.writeFile(signerPath, signerContent, 'utf8');
+      console.log(' Created signer.ps1');
     }
-
-    logger.error('[usbDscGenerateDocument] Starting PDF generation with requestData:', JSON.stringify(requestData));
-    const api1Response = await fetch('https://apmis.uneecopscloud.com/rnidsc/dsc/generatePdf', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: JSON.stringify({ ...requestData, }),
-      agent: httpsAgent,
-    }).then(res => res.json());
-
-    const pdfId = api1Response.documentId;
-    const esignId = api1Response.esignId;
-    console.log('📄 Generated PDF ID:', pdfId, 'esignId:', esignId);
-    payloadResult = api1Response;
-
-    if (api1Response.status === 1001 || !pdfId || !esignId) {
-      logger.error(`[usbDscGenerateDocument] PDF generation failed: ${api1Response.message || 'Unknown error'}`, JSON.stringify(api1Response));
-      return res.status(500).json({
-        status: false,
-        message: api1Response.message || 'PDF generation failed due to invalid response',
-        data: api1Response,
-        error: !pdfId ? 'Missing documentId' : !esignId ? 'Missing esignId' : 'Invalid status',
-      });
-    }
-
-    const api2Response = await fetch('https://apmis.uneecopscloud.com/rnidsc/dsc/getPdfFile', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-      },
-      body: JSON.stringify({ pdfId }),
-      agent: httpsAgent,
-    }).then(res => res.json());
-
-    const inputBase64 = api2Response.base64;
-    if (!inputBase64) {
-      logger.error('[usbDscGenerateDocument] Data not received from server for PDF file', JSON.stringify(api2Response));
-      return res.status(500).json({
-        status: false,
-        message: 'Data not received from server, please click on Approve with DSC button.',
-        data: api2Response,
-        error: 'Missing base64 data',
-      });
-    }
-
-    await fs.mkdir(TEMP_DSC_PATH, { recursive: true });
-    const base64Data = inputBase64.replace(/^data:application\/pdf;base64,/, '');
-    await fs.writeFile(UNSIGNED_PDF_PATH, Buffer.from(base64Data, 'base64'));
-    logger.error('[usbDscGenerateDocument] PDF file saved successfully at:', UNSIGNED_PDF_PATH);
-    const message = "Document is generated successfully."
-    say.speak(message, 'Microsoft David Desktop', 1.0, (err) => {
-    if (err) {
-      console.error('Speech failed:', err);
-    } else {
-      console.log('Spoken:', message);
-    }
-  });
-    res.status(200).json({
-      status: true,
-      message: 'Document generated successfully.',
-      path: UNSIGNED_PDF_PATH,
-      data: { generateResponse: api1Response, pdfFileResponse: api2Response },
-    });
-
-  } catch (error) {
-    logger.error(`[usbDscGenerateDocument] Error during API calls or file save: ${error.message}`, error.stack);
-    res.status(error.response?.status || 500).json({
-      status: false,
-      message: 'Document could not be generated due to technical error, please reinsert USB DSC and click on Approve with DSC button.',
-      error: error.message,
-      responseData: error.response?.data || null,
-    });
-  }
-});
-
-app.post('/middleware/SignUsbDSC', async (req, res) => {
-  try {
-    const token = req.headers['authorization']?.startsWith('Bearer ') ? req.headers['authorization'].split(' ')[1] : null;
-    if (!token) {
-      logger.error('[SignUsbDSC] Session expired: No authorization token provided');
-      return res.status(401).json({
-        status: false,
-        code: 401,
-        data: null,
-        message: 'Session expired! Please provide a valid token.',
-      });
-    }
-
-    const tokenValidatedAt = new Date();
-    console.log('Token validated at:', formatTime(tokenValidatedAt));
-
-    if (!payloadResult?.esignId) {
-      logger.error('[SignUsbDSC] Missing esignId in payloadResult', JSON.stringify(payloadResult));
-      return res.status(400).json({
-        status: false,
-        code: 400,
-        data: null,
-        message: 'Document could not be generated due to missing esignId. Please generate the document first.',
-        error: 'Missing esignId',
-      });
-    }
-
-    const processStart = Date.now();
-    const processStartTime = new Date();
-    console.log('🚀 Process started at:', formatTime(processStartTime));
 
     try {
-      const accessCheckStart = new Date();
-      console.log('Checking file access at:', formatTime(accessCheckStart));
-
-      await fs.access(UNSIGNED_PDF_PATH, fsp.constants.R_OK);
-
-      const accessCheckEnd = new Date();
-      console.log('File access confirmed at:', formatTime(accessCheckEnd));
-    } catch (err) {
-      logger.error(`[SignUsbDSC] File access failed for ${UNSIGNED_PDF_PATH}: ${err.message}`, err.stack);
-      return res.status(500).json({
-        status: false,
-        code: 500,
-        data: null,
-        message: 'Document could not be generated due to technical error, please reinsert USB DSC and click on Approve with DSC button.',
-        error: `File access failed: ${err.message}`,
-      });
+      await fs.access(setupPath);
+      console.log(' s-signer.ps1 already exists — skipped to avoid overwrite');
+    } catch {
+      await fs.writeFile(setupPath, setupContent, 'utf8');
+      console.log(' Created s-signer.ps1');
     }
 
-    const signingStart = new Date();
-    console.log('USB DSC Signing started at:', formatTime(signingStart));
-    await signPdfWithUsbToken({ inputPdfPath: UNSIGNED_PDF_PATH, outputPdfPath: SIGNED_PDF_PATH, dataToSign: 'USB_DSC' });
-    const signingEnd = new Date();
-    console.log('USB DSC Signing completed at:', formatTime(signingEnd));
-
-    const certSignStart = new Date();
-    console.log('Certificate Signing started at:', formatTime(certSignStart));
-    await signPdfWithCert();
-    const certSignEnd = new Date();
-    console.log('Certificate Signing completed at:', formatTime(certSignEnd));
-
-    const fileReadStart = new Date();
-    console.log('Reading signed PDF at:', formatTime(fileReadStart));
-    const pdfBuffer = await fs.readFile(SIGNED_PDF_PATH);
-    const base64Pdf = pdfBuffer.toString('base64');
-    const fileReadEnd = new Date();
-    console.log('hashedsigned generated at:', formatTime(fileReadEnd));
-
-    const payload = {
-      base64Pdf,
-      signerName: req.body.signerName || '',
-      espTxnID: payloadResult.esignId,
-    };
-
-    const uploadStart = new Date();
-    console.log('Uploading PDF at:', formatTime(uploadStart));
-    const uploadResponse = await fetch('https://apmis.uneecopscloud.com/rnidsc/dsc/uploadPdf', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'Authorization': `Bearer ${token}`,
-      },
-      body: JSON.stringify(payload),
-      agent: httpsAgent,
-    });
-
-    const uploadEnd = new Date();
-    console.log('Upload completed at:', formatTime(uploadEnd));
-
-    if (uploadResponse.status !== 200) {
-      logger.error(`[UploadPdf] API failed with status ${uploadResponse.status}: ${await uploadResponse.text()}`);
-      return res.status(500).json({
-        status: 'error',
-        code: 500,
-        data: null,
-        message: 'Document could not be uploaded due to technical error.',
-        error: `Upload API failed with status ${uploadResponse.status}`,
-      });
-    }
-
-    const processEnd = Date.now();
-    const processEndTime = new Date();
-    const durationMs = processEnd - processStart;
-
-    console.log('Process ended at:', formatTime(processEndTime));
-    console.log(`Total Time Taken: ${durationMs} ms`);
-    const message = "Document is signed with DSC."
-      say.speak(message, 'Microsoft David Desktop', 1.0, (err) => {
-    if (err) {
-      console.error('Speech failed:', err);
-    } else {
-      console.log('Spoken:', message);
-    }
-  });
-
-    res.status(200).json({
-      status: true,
-      code: 200,
-      data: SIGNED_PDF_PATH,
-      message: message,
-    });
   } catch (err) {
-    logger.error(`[SignUsbDSC] Failed at ${formatTime(new Date())}: ${err.message} for script path ${POWERSHELL_SCRIPT}`, err.stack);
-    res.status(500).json({
-      status: 'error',
-      code: 500,
-      data: null,
-      message: 'Document signing failed due to technical error, please ensure signer.ps1 is in C:\\tempDsc and reinsert USB DSC.',
-      error: err.message,
-    });
+    console.error(` Error during setup: ${err.message}`);
   }
-}); 
+})();
 
-app.get('/middleware/health', (req, res) => {
-  res.status(200).json({    
-    status: true,
-    message: 'Digital Signature Middleware is running',
-    timestamp: new Date().toISOString(),
-  });   
-});
+function runPowerShellScript(scriptName, dataToSign = '') {
+    return new Promise((resolve, reject) => {
+        const isWindows = os.platform() === 'win32';
+        const shell = isWindows ? 'powershell.exe' : 'pwsh';
 
-const PORT = process.env.PORT || 60001;
-app.listen(PORT, () => {
-  console.log(`UNEECOPS TECHNOLOGIES LTD : Digital Signature : PORT ${PORT}`);
-});
+        const scriptPath = path.join('c:', 'tempDsc', scriptName);
+
+        // Build PowerShell arguments
+        const args = [
+            '-NoProfile',
+            '-ExecutionPolicy', 'Bypass',
+            '-File', scriptPath
+        ];
+
+        if (dataToSign) {
+            args.push('-DataToSign', dataToSign);
+        }
+
+        const child = spawn(shell, args, {
+            cwd: process.cwd(),
+        });
+
+        let output = '';
+        let errorOutput = '';
+
+        child.stdout.on('data', (data) => {
+            output += data.toString();
+        });
+
+        child.stderr.on('data', (data) => {
+            errorOutput += data.toString();
+        });
+
+        child.on('close', (code) => {
+            if (code === 0) {
+                console.log(`✅ PowerShell script finished:\n${output}`);
+                resolve(output);
+            } else {
+                console.error(`❌ PowerShell script failed (${code}):\n${errorOutput}`);
+                reject(new Error(errorOutput));
+            }
+        });
+    });
+}
+
+// Async IIFE to run the script
+(async () => {
+    try {
+        // Step 1: Run PowerShell script without DataToSign to create data.json
+        console.log('🛠️ Generating data.json...');
+        await runPowerShellScript('s-signer.ps1'); // No DataToSign parameter
+        console.log('✅ data.json created.');
+
+        // Step 2: Verify data.json exists
+        const JSON_FILE = path.join('C:', 'tempDsc', 'certs', 'data.json');
+        try {
+            await fs.access(JSON_FILE);
+            console.log(`✅ Found ${JSON_FILE}`);
+        } catch {
+            throw new Error(`❌ ${JSON_FILE} not found. Ensure s-signer.ps1 ran successfully.`);
+        }
+
+        // Step 3: Run the original signing operation
+        const result = await runPowerShellScript('s-signer.ps1', 'usb-digital-sign');
+        console.log('🔐 Signing Result:', result);
+
+        // Step 4: Generate certificate
+        await generateCertificate();
+    } catch (err) {
+        console.error('❌ Error:', err.message);
+        process.exit(1);
+    }
+})();
+
+async function generateCertificate(options = {}) {
+    const JSON_FILE = options.jsonFile || path.join('C:', 'tempDsc', 'certs', 'data.json');
+    const OUTPUT_DIR = options.outputDir || path.join('C:', 'tempDsc');
+    const ROOT_CA_DIR = path.join(process.cwd(), 'rootCA');
+    const CERTS_DIR = path.join(process.cwd(), 'certs');
+    const PRIVATE_DIR = path.join(process.cwd(), 'private');
+    const CRL_DIR = path.join(process.cwd(), 'crl');
+    const SERIAL_FILE = path.join(process.cwd(), 'serial');
+    const INDEX_FILE = path.join(process.cwd(), 'index.txt');
+
+    function buildSubject(subjStr, isIssuer = false) {
+        const attrs = [];
+        const fieldMap = {
+            C: 'countryName',
+            ST: 'stateOrProvinceName',
+            S: 'stateOrProvinceName',
+            L: 'localityName',
+            O: 'organizationName',
+            OU: 'organizationalUnitName',
+            CN: 'commonName',
+            EMAILADDRESS: 'emailAddress',
+            SERIALNUMBER: 'serialNumber',
+            POSTALCODE: 'postalCode',
+        };
+
+        if (isIssuer && typeof subjStr === 'object') {
+            for (const [key, val] of Object.entries(subjStr)) {
+                const mappedKey = fieldMap[key.toUpperCase()];
+                if (mappedKey && val) {
+                    attrs.push({ name: mappedKey, value: val });
+                }
+            }
+        } else if (typeof subjStr === 'string') {
+            const parts = subjStr.split(',').map(p => p.trim());
+            for (const part of parts) {
+                const [key, val] = part.split('=').map(s => s.trim());
+                if (!key || !val || key.toUpperCase() === 'PHONE') continue;
+                const mappedKey = fieldMap[key.toUpperCase()];
+                if (mappedKey) {
+                    attrs.push({ name: mappedKey, value: val });
+                }
+            }
+        }
+
+        if (!isIssuer && !attrs.some(attr => attr.name === 'commonName')) {
+            throw new Error('commonName (CN) is required in subject');
+        }
+
+        return attrs;
+    }
+
+    function parseDate(dateStr) {
+        const date = new Date(dateStr);
+        if (isNaN(date.getTime())) throw new Error(`Invalid date: ${dateStr}`);
+        return date;
+    }
+
+    function computeThumbprint(cert) {
+        const der = forge.asn1.toDer(pki.certificateToAsn1(cert)).getBytes();
+        const sha1 = forge.md.sha1.create();
+        sha1.update(der);
+        return sha1.digest().toHex().toUpperCase();
+    }
+
+    async function setupDirectories() {
+        console.log('🛠️ Setting up directories...');
+        await Promise.all([
+            fs.mkdir(ROOT_CA_DIR, { recursive: true }),
+            fs.mkdir(CERTS_DIR, { recursive: true }),
+            fs.mkdir(PRIVATE_DIR, { recursive: true }),
+            fs.mkdir(CRL_DIR, { recursive: true }),
+        ]);
+        await fs.chmod(PRIVATE_DIR, 0o700);
+    }
+
+    async function resetCaDatabase() {
+        console.log('🛠️ Resetting CA database...');
+        await Promise.all([
+            fs.unlink(INDEX_FILE).catch(() => { }),
+            fs.unlink(SERIAL_FILE).catch(() => { }),
+            fs.unlink(path.join(ROOT_CA_DIR, 'rootCA.srl')).catch(() => { }),
+        ]);
+        await fs.writeFile(SERIAL_FILE, '1000');
+        await fs.writeFile(INDEX_FILE, '');
+    }
+
+    try {
+        await setupDirectories();
+        await resetCaDatabase();
+
+        console.log('🛠️ Reading data.json...');
+        const jsonData = JSON.parse(await fs.readFile(JSON_FILE, 'utf8'));
+        const { issuerComponents, subject, serial, validFrom, validTo, cnName, thumbprint } = jsonData;
+
+        if (!subject || typeof subject !== 'string') {
+            throw new Error('Invalid or missing subject in data.json');
+        }
+
+        const subjectCn = subject.match(/CN=([^,]+)/)?.[1];
+        if (subjectCn !== cnName) {
+            throw new Error(`cnName "${cnName}" does not match subject CN "${subjectCn}"`);
+        }
+
+        console.log('🛠️ Building subjects...');
+        const issuerAttrs = buildSubject(issuerComponents, true);
+        const subjectAttrs = buildSubject(subject);
+
+        console.log('🛠️ Extracting validity dates...');
+        const notBefore = parseDate(validFrom);
+        const notAfter = parseDate(validTo);
+
+        console.log('🔑 Generating Root CA key...');
+        const rootCaKeypair = pki.rsa.generateKeyPair(2048);
+        const rootCaCert = pki.createCertificate();
+        rootCaCert.publicKey = rootCaKeypair.publicKey;
+        rootCaCert.serialNumber = '1000';
+        rootCaCert.validity.notBefore = notBefore;
+        rootCaCert.validity.notAfter = new Date(Date.now() + 10 * 365 * 24 * 60 * 60 * 1000);
+        rootCaCert.setSubject(issuerAttrs);
+        rootCaCert.setIssuer(issuerAttrs);
+        rootCaCert.setExtensions([
+            { name: 'basicConstraints', cA: true },
+            { name: 'keyUsage', keyCertSign: true, cRLSign: true },
+            { name: 'subjectKeyIdentifier' },
+        ]);
+        rootCaCert.sign(rootCaKeypair.privateKey, forge.md.sha256.create());
+
+        await fs.writeFile(path.join(ROOT_CA_DIR, 'rootCA.pem'), pki.certificateToPem(rootCaCert));
+        await fs.writeFile(path.join(PRIVATE_DIR, 'rootCA.key'), pki.privateKeyToPem(rootCaKeypair.privateKey));
+        console.log('📜 Root CA certificate created!');
+
+        console.log('🔑 Generating user private key...');
+        const userKeypair = pki.rsa.generateKeyPair(2048);
+        await fs.writeFile(path.join(PRIVATE_DIR, 'user.key'), pki.privateKeyToPem(userKeypair.privateKey));
+
+        console.log('📝 Creating user CSR...');
+        const userCsr = pki.createCertificationRequest();
+        userCsr.publicKey = userKeypair.publicKey;
+        userCsr.setSubject(subjectAttrs);
+        userCsr.sign(userKeypair.privateKey);
+        await fs.writeFile(path.join(CERTS_DIR, 'user.csr'), pki.certificationRequestToPem(userCsr));
+
+        console.log('📆 Signing user certificate...');
+        const userCert = pki.createCertificate();
+        userCert.publicKey = userCsr.publicKey;
+        userCert.serialNumber = serial.replace(/^0x/, '');
+        userCert.validity.notBefore = notBefore;
+        userCert.validity.notAfter = notAfter;
+        userCert.setSubject(subjectAttrs);
+        userCert.setIssuer(issuerAttrs);
+        userCert.setExtensions([
+            { name: 'basicConstraints', cA: false },
+            { name: 'keyUsage', digitalSignature: true, keyEncipherment: true },
+            { name: 'extKeyUsage', serverAuth: true, clientAuth: true },
+            { name: 'subjectKeyIdentifier' },
+        ]);
+        userCert.sign(rootCaKeypair.privateKey, forge.md.sha256.create());
+
+        const computedThumbprint = computeThumbprint(userCert);
+        if (thumbprint && computedThumbprint !== thumbprint) {
+            // console.warn(`⚠️ Thumbprint mismatch: Expected ${thumbprint}, got ${computedThumbprint}`);
+        }
+
+        await fs.writeFile(path.join(CERTS_DIR, 'certMan.cer'), pki.certificateToPem(userCert));
+        console.log('✅ certMan.cer successfully created!');
+
+        console.log('📦 Creating PKCS#12 (.p12) file with no password...');
+        const p12Asn1 = forge.pkcs12.toPkcs12Asn1(
+            userKeypair.privateKey,
+            [userCert, rootCaCert],
+            '',
+            { generateLocalKeyId: true, algorithm: '3des' }
+        );
+        const p12Der = forge.asn1.toDer(p12Asn1).getBytes();
+        const p12Path = path.join(OUTPUT_DIR, 'certMan1.p12');
+        await fs.writeFile(p12Path, Buffer.from(p12Der, 'binary'));
+        console.log('✅ .p12 file created. Verifying contents...');
+        const p12Parsed = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(p12Der), '');
+        console.log('Certificates in .p12:', p12Parsed.safeContents[0].safeBags.map(bag => bag.cert?.subject?.attributes));
+
+        console.log('🎉 All done!');
+    } catch (err) {
+        console.error(`❌ Error: ${err.message}`);
+        throw err;
+    }
+}
+
