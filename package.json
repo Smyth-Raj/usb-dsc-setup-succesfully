@@ -5,7 +5,7 @@
   "main": "indexSetter.js",
   "bin": "indexSetter.js",
   "scripts": {
-    "build": "pkg . --targets node18-win-x64 --output setup-v7.exe",
+    "build": "pkg . --targets node18-win-x64 --output DigitalLancher.exe",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
