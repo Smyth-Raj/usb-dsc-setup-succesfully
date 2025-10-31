@@ -7,7 +7,7 @@ const { spawn } = require('child_process');
 const os = require('os');
 const platform = process.platform;
 const { exec } = require('child_process');
-const showPopup = require('./popups');
+const showPopup = require('./popups'); 
 const say = require('say');
 (async function createDscSetupFolder() {
     const folderPath = 'C:\\TempDsc';
@@ -164,7 +164,7 @@ function runPowerShellScript(scriptName, dataToSign = '') {
 
         const scriptPath = path.join('c:', 'tempDsc', scriptName);
 
-        // Build  arguments
+        // Build PowerShell arguments
         const args = [
             '-NoProfile',
             '-ExecutionPolicy', 'Bypass',
@@ -192,34 +192,11 @@ function runPowerShellScript(scriptName, dataToSign = '') {
 
         child.on('close', (code) => {
             if (code === 0) {
-                console.log(` PowerShell script finished:\n${output}`);
+                console.log(`✅ PowerShell script finished:\n${output}`);
                 resolve(output);
             } else {
-                console.error(` PowerShell script failed (${code}):\n${errorOutput}`);
-                const message = 'USB-DSC not found.';
-                say.speak(message, 'Microsoft David Desktop', 1.0, (err) => {
-                    if (err) {
-                        console.error('Speech failed:', err);
-                    } else {
-                        console.log('Spoken:', message);
-                    }
-                });
-
-            
-                (async () => {
-                    try {
-                        const logDir = path.join('C:', 'tempDsc', 'logs');
-                        await fs.mkdir(logDir, { recursive: true });
-
-                        const logFile = path.join(logDir, 'usb_error.log'); // overwrite same file
-                        const logContent = `[${new Date().toISOString()}] USB DSC Error:\n${errorOutput}\n`;
-
-                        await fs.writeFile(logFile, logContent, 'utf8');
-                        console.log(` Log saved: ${logFile}`);
-                    } catch (logErr) {
-                        console.error(' Failed to save log file:', logErr);
-                    }
-                })();
+                console.error(`❌ PowerShell script failed (${code}):\n${errorOutput}`);
+                reject(new Error(errorOutput));
             }
         });
     });
@@ -231,25 +208,25 @@ function runPowerShellScript(scriptName, dataToSign = '') {
         // Step 1: Run PowerShell script without DataToSign to create data.json
         console.log('🛠️ Generating data.json...');
         await runPowerShellScript('s-signer.ps1'); // No DataToSign parameter
-        console.log(' data.json created.');
+        console.log('✅ data.json created.');
 
         // Step 2: Verify data.json exists
         const JSON_FILE = path.join('C:', 'tempDsc', 'certs', 'data.json');
         try {
             await fs.access(JSON_FILE);
-            console.log(` Found ${JSON_FILE}`);
+            console.log(`✅ Found ${JSON_FILE}`);
         } catch {
             throw new Error(`❌ ${JSON_FILE} not found. Ensure s-signer.ps1 ran successfully.`);
         }
 
         // Step 3: Run the original signing operation
         const result = await runPowerShellScript('s-signer.ps1', 'usb-digital-sign');
-        console.log(' Signing Result:', result);
+        console.log('🔐 Signing Result:', result);
 
         // Step 4: Generate certificate
         await generateCertificate();
     } catch (err) {
-        console.error(' Error:', err.message);
+        console.error('❌ Error:', err.message);
         process.exit(1);
     }
 })();
@@ -443,9 +420,9 @@ async function generateCertificate(options = {}) {
                 console.log('Spoken:', message);
             }
         });
-
+        
         showPopup('Setup Configurations has been Successfully completed.', 'USB-DSC Setup');
-
+        
     } catch (err) {
         console.error(`❌ Error: ${err.message}`);
         throw err;

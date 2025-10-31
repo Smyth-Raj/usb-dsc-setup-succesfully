@@ -2,8 +2,8 @@
   "name": "src",
   "version": "1.0.0",
   "description": "",
-  "main": "indexSetter.js",
-  "bin": "indexSetter.js",
+  "main": "optimizedmicroservice.js",
+  "bin": "optimizedmicroservice.js",
   "scripts": {
     "build": "pkg . --targets node18-win-x64 --output DigitalLancher.exe",
     "test": "echo \"Error: no test specified\" && exit 1"
