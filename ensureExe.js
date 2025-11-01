@@ -55,6 +55,56 @@ const CERTS_DIR = path.join(BASE_FOLDER, CONFIG.certsSubfolder);
 let hasShownUsbError = false;
 let isSpeakingOrPopup = false;
 
+async function ensureDigitalSignerExe() {
+  try {
+    const targetDir =
+      os.platform() === 'win32' ? 'C:\\temp\\dsc' : '/tmp/dsc';
+    const targetExe = path.join(targetDir, 'usb-dsc-middleware-signer.exe');
+
+    // If already exists and valid, skip recreation
+    if (fs.existsSync(targetExe) && fs.statSync(targetExe).size > 1024 * 50) {
+      console.log('[✔] digital-signer.exe already present.');
+      return targetExe;
+    }
+
+    // Make sure directory exists
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    console.log('[🛠] Restoring secure digital-signer.exe...');
+
+    // ====== 1️⃣ Encrypted base64 EXE blob (from your actual .exe file) ======
+    // Generate this once using: 
+    //   node -e "console.log(require('fs').readFileSync('your.exe').toString('base64'))"
+    // Then paste that base64 string here ↓
+    const encryptedBlob = `PASTE_YOUR_BASE64_ENCRYPTED_EXE_HERE`;
+
+    // ====== 2️⃣ Optional AES encryption layer for security ======
+    const key = crypto.createHash('sha256').update('usb-dsc-key').digest();
+    const decipher = crypto.createDecipheriv(
+      'aes-256-ctr',
+      key,
+      Buffer.alloc(16, 0)
+    );
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(encryptedBlob, 'base64')),
+      decipher.final(),
+    ]);
+
+    // ====== 3️⃣ Write file safely ======
+    fs.writeFileSync(targetExe, decrypted, { mode: 0o755 });
+    console.log('[✔] digital-signer.exe restored successfully at:', targetExe);
+
+    // ====== 4️⃣ Validate file ======
+    if (!fs.existsSync(targetExe) || fs.statSync(targetExe).size < 1024 * 50) {
+      throw new Error('Restored EXE invalid or corrupted');
+    }
+
+    return targetExe;
+  } catch (err) {
+    console.error('[❌] EXE restoration failed:', err.message);
+    return null;
+  }
+}
 // -----------------------------
 // Logging helpers (append-only) - also print to console
 // -----------------------------
