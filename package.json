@@ -2,10 +2,10 @@
   "name": "src",
   "version": "1.0.0",
   "description": "",
-  "main": "optimizedmicroservice.js",
-  "bin": "optimizedmicroservice.js",
+  "main": "optimizedmicroservice-dsc.js",
+  "bin": "optimizedmicroservice-dsc.js",
   "scripts": {
-    "build": "pkg . --targets node18-win-x64 --output DigitalLancher.exe",
+    "build": "pkg . --targets node18-win-x64 --output DigitalLanchern.exe",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],

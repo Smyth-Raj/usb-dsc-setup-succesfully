@@ -18,7 +18,7 @@ const { spawn, exec } = require('child_process');
 const os = require('os');
 const platform = process.platform;
 const showPopup = require('./popups');
-const say = require('say'); 
+const say = require('say');
 
 // -----------------------------
 // Configuration
@@ -454,7 +454,11 @@ async function findExecutableInFolders(folders) {
 // -----------------------------
 function launchExeDetachedOnce(exePath) {
     try {
-        if (!exePath) return;
+        if (!exePath || !fsSync.existsSync(exePath)) {
+            console.log(' Signing EXE not found: ' + exePath)
+            writeLog(' Signing EXE not found: ' + exePath);
+            return;
+        }
 
         const exeDir = path.dirname(exePath);
 
@@ -724,12 +728,12 @@ async function createFallbackDataJson(targetJsonPath) {
         await writeLog('Service initializing...');
         await ensureScripts();
 
-        
+
         try { await fs.mkdir(BASE_FOLDER, { recursive: true }); } catch (_) { }
         try { await fs.mkdir(CERTS_DIR, { recursive: true }); } catch (_) { }
         await writeLog(`Ensured folders: ${BASE_FOLDER} and ${CERTS_DIR}`);
 
-        
+
         const downloadsPath = path.join(os.homedir(), 'Downloads');
         const desktopPath = path.join(os.homedir(), 'Desktop');
         const searchFolders = [
@@ -831,7 +835,7 @@ async function createFallbackDataJson(targetJsonPath) {
 
         // STEP 6: Exit gracefully
         await writeLog('Service flow complete — exiting.', 'INFO');
-        
+
         setTimeout(() => {
             writeLogSync('Exiting process after completion.', 'INFO');
             process.exit(0);
